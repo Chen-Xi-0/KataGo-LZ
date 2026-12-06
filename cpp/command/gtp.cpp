@@ -1663,6 +1663,19 @@ struct GTPEngine {
       return "";
     ostringstream out;
 
+    //Leela Zero weights are not symmetry-equivariant (see setup.cpp: nnRandomize is
+    //forced off for them), so evaluating at a nonzero requested symmetry yields a
+    //different, no-more-correct answer and confuses GUIs that probe random symmetries
+    //(LizzieYzy's pure-net mode sends kata-raw-nn <random 0..7>). Match the original LZ
+    //engine's heatmap behavior: always evaluate at symmetry 0. LZ nets also have a
+    //single-channel policy head, so policy optimism has no effect anyway; zero it out
+    //so it does not perturb the nn cache hash. Native KataGo weights keep full symmetry
+    //and optimism support.
+    if(!useHumanModel && nnEvalToUse->isLZModel()) {
+      whichSymmetry = 0;
+      policyOptimism = 0.0;
+    }
+
     for(int symmetry = 0; symmetry < SymmetryHelpers::NUM_SYMMETRIES; symmetry++) {
       if(whichSymmetry == NNInputs::SYMMETRY_ALL || whichSymmetry == symmetry) {
         Board board = bot->getRootBoard();

@@ -204,11 +204,18 @@ vector<NNEvaluator*> Setup::initializeNNEvaluators(
       setupFor == SETUP_FOR_DISTRIBUTED ? true :
       cfg.contains("nnRandomize") ? cfg.getBool("nnRandomize") :
       true;
-    //LZ models: default nnRandomize off (weights are not symmetry-equivariant).
+    //LZ models: force nnRandomize off (weights are not symmetry-equivariant, so random
+    //symmetry only degrades play; even explicit cfg values are ignored, since a true here
+    //is almost always a GUI config accidentally carried over).
 #ifdef KATAGO_LZ_ENABLED
-    if(!cfg.contains("nnRandomize") && setupFor != SETUP_FOR_DISTRIBUTED && LzSetup::isLZWeightFile(nnModelFile)) {
-      nnRandomize = false;
-      logger.write("LZ weight file detected, nnRandomize disabled by default");
+    if(setupFor != SETUP_FOR_DISTRIBUTED && LzSetup::isLZWeightFile(nnModelFile)) {
+      if(nnRandomize) {
+        logger.write("nnRandomize=true ignored for LZ weights, forcing nnRandomize=false");
+        nnRandomize = false;
+      }
+      else {
+        logger.write("LZ weight file detected, nnRandomize disabled by default");
+      }
     }
 #endif
 
