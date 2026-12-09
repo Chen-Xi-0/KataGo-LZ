@@ -12,7 +12,7 @@ LZ-style play.
 
 - **In-memory LZ text-weight converter** (`cpp/neuralnet/lzconverter.cpp`): sniffs LZ v1/v2 text weights
   and builds an mv18 `ModelDesc` directly.
-- **Auxiliary score/ownership evaluator** (`--aux-model` / `auxModelFile`): a second KataGo model that
+- **Auxiliary score/ownership evaluator** (`-aux-model` / `auxModelFile`): a second KataGo model that
   only provides score/ownership for reporting; it does not feed back into search.
 - **LZ dynamic komi** support (virtual komi derived from playout doubling advantage).
 - **Ladder (征子) correction** aligned with the reference LZ fork (`LK/lzl-src`) semantics:
