@@ -415,7 +415,16 @@ static void parseSGFRank(
     isUnknownRet = false;
   }
   else if(isPro) {
-    inverseRankRet = 1;
+    // Pro is split into three bands so professionals do not collapse into the
+    // amateur 9d label (upstream KataGo maps pro -> 1 and 9d -> 10-9 = 1 too).
+    //   1p-3p -> 1,  4p-6p -> 2,  7p-9p -> 3
+    // Titles (meijin/kisei/...) arrive here with rankNumber 9 -> high band.
+    if(rankNumber <= 3)
+      inverseRankRet = 1;
+    else if(rankNumber <= 6)
+      inverseRankRet = 2;
+    else
+      inverseRankRet = 3;
     isUnrankedRet = false;
     isUnknownRet = false;
   }
@@ -424,14 +433,19 @@ static void parseSGFRank(
       throw StringError("Unable to parse rank: " + rankStr);
     if(rankNumber > 9)
       rankNumber = 9;
-    inverseRankRet = 10 - rankNumber;
+    // 9d -> 4, 8d -> 5, ..., 1d -> 12 (pro bands occupy 1..3)
+    inverseRankRet = 13 - rankNumber;
     isUnrankedRet = false;
     isUnknownRet = false;
   }
   else {
     if(rankNumber <= 0)
       throw StringError("Unable to parse rank: " + rankStr);
-    inverseRankRet = 9 + rankNumber;
+    // Cap so that out-of-range kyu labels cannot silently alias each other.
+    if(rankNumber > 20)
+      rankNumber = 20;
+    // 1k -> 13, 2k -> 14, ..., 20k -> 32
+    inverseRankRet = 12 + rankNumber;
     isUnrankedRet = false;
     isUnknownRet = false;
   }
@@ -2011,7 +2025,12 @@ int MainCmds::writetrainingdata(const vector<string>& args) {
         ReportedSearchValues valuesIfBlackFirst;
         vector<double> ownershipIfBlackFirst;
         {
-          search->setPosition(P_BLACK,board,hist);
+          // The probe deliberately evaluates the same position from both sides. NNEvaluator requires
+          // nextPlayer == history.presumedNextMovePla, and Search::setPosition() does not adjust the
+          // history's presumed player, so hand each probe a history whose presumed player matches.
+          BoardHistory histIfBlackFirst = hist;
+          histIfBlackFirst.presumedNextMovePla = P_BLACK;
+          search->setPosition(P_BLACK,board,histIfBlackFirst);
           search->runWholeSearchAndGetMove(P_BLACK);
           valuesIfBlackFirst = search->getRootValuesRequireSuccess();
           ownershipIfBlackFirst = search->getAverageTreeOwnership();
@@ -2019,7 +2038,9 @@ int MainCmds::writetrainingdata(const vector<string>& args) {
         ReportedSearchValues valuesIfWhiteFirst;
         vector<double> ownershipIfWhiteFirst;
         {
-          search->setPosition(P_WHITE,board,hist);
+          BoardHistory histIfWhiteFirst = hist;
+          histIfWhiteFirst.presumedNextMovePla = P_WHITE;
+          search->setPosition(P_WHITE,board,histIfWhiteFirst);
           search->runWholeSearchAndGetMove(P_WHITE);
           valuesIfWhiteFirst = search->getRootValuesRequireSuccess();
           ownershipIfWhiteFirst = search->getAverageTreeOwnership();
@@ -2346,7 +2367,12 @@ int MainCmds::writetrainingdata(const vector<string>& args) {
       const std::vector<ChangedNeuralNet*> changedNeuralNets;
       const bool hitTurnLimit = false;
       const int mode = 0;
-      const std::vector<QValueTargets> whiteQValueTargets;
+      // Human SGFs have no MCTS q-value targets. The data writer still reads
+      // qValueTargetsNCMove and asserts that this vector is at least as long as
+      // whiteValueTargets, so supply one default (all-zero) entry per turn.
+      // The visits channel stays 0, so training masks these rows out of the
+      // q-value loss (metrics_pytorch.py: mask = target_visits != 0).
+      const std::vector<QValueTargets> whiteQValueTargets(whiteValueTargets.size());
 
       if(
         trainingWeights[m] > 1e-8
