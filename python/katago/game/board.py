@@ -15,6 +15,9 @@ class Board:
     WHITE = 2
     WALL = 3
 
+    #Same limit as the C++ ladder search. Pathological ladders can otherwise take millions of nodes.
+    MAX_LADDER_SEARCH_NODE_BUDGET = 25000
+
     ZOBRIST_STONE = [[],[],[],[]]
     ZOBRIST_PLA = []
 
@@ -213,6 +216,32 @@ class Board:
            self.board[adj3] == pla:
             return False
         return True
+
+    #Returns (lowerBound, upperBound) on the number of liberties a new stone placed here would have.
+    #Same as getBoundNumLibertiesAfterPlay in the C++.
+    def get_bound_liberties_after_play(self,pla,loc):
+        opp = Board.get_opp(pla)
+        numImmediateLibs = 0 #empty spaces adjacent
+        numCaps = 0 #number of adjacent directions in which we will capture
+        potentialLibsFromCaps = 0 #Total number of stones we're capturing (possibly with multiplicity)
+        numConnectionLibs = 0 #Sum over friendly groups connected to of their libs-1
+        maxConnectionLibs = 0 #Max over friendly groups connected to of their libs-1
+        for i in range(4):
+            adj = loc + self.adj[i]
+            if self.board[adj] == Board.EMPTY:
+                numImmediateLibs += 1
+            elif self.board[adj] == opp:
+                head = self.group_head[adj]
+                if self.group_liberty_count[head] == 1:
+                    numCaps += 1
+                    potentialLibsFromCaps += int(self.group_stone_count[head])
+            elif self.board[adj] == pla:
+                connLibs = int(self.group_liberty_count[self.group_head[adj]]) - 1
+                numConnectionLibs += connLibs
+                maxConnectionLibs = max(maxConnectionLibs, connLibs)
+        lowerBound = numCaps + max(maxConnectionLibs, numImmediateLibs)
+        upperBound = numImmediateLibs + potentialLibsFromCaps + numConnectionLibs
+        return (lowerBound, upperBound)
 
     #Returns the number of liberties a new stone placed here would have, or maxLibs if it would be >= maxLibs.
     def get_liberties_after_play(self,pla,loc,maxLibs):
@@ -731,7 +760,7 @@ class Board:
 
             #Zero out all the stuff
             self.board[loc] = Board.EMPTY
-            self.zobrist ^= Board.ZOBRIST_STONE[opp][loc]
+            self.zobrist ^= Board.ZOBRIST_STONE[pla][loc]
             self.group_head[loc] = 0
             self.group_next[loc] = 0
             self.group_prev[loc] = 0
@@ -917,13 +946,14 @@ class Board:
         pla = self.board[loc]
         opp = Board.get_opp(pla)
 
-        arrSize = self.x_size * self.y_size * 2 #A bit bigger due to paranoia about recaptures making the sequence longer.
+        arrSize = self.x_size * self.y_size * 3 // 2 + 1 #A bit bigger due to paranoia about recaptures making the sequence longer.
 
         #Stack for the search. These are lists of possible moves to search at each level of the stack
         moveLists = [[] for i in range(arrSize)]
         moveListCur = [0 for i in range(arrSize)] #Current move list idx searched, equal to -1 if list has not been generated.
         records = [None for i in range(arrSize)] #Records so that we can undo moves as we search back up.
         stackIdx = 0
+        searchNodeCount = 0
 
         moveLists[0] = []
         moveListCur[0] = -1
@@ -949,6 +979,23 @@ class Board:
                 assert(stackIdx == -1)
                 self.simple_ko_point = saved_simple_ko_point
                 return returnValue
+
+            #If we hit a total node count limit, then just assume it doesn't work.
+            #This must be checked before anything else that can return up a level, so that it triggers right after
+            #the move that used up the budget, when no move has been made yet at the current level.
+            if searchNodeCount >= Board.MAX_LADDER_SEARCH_NODE_BUDGET:
+                stackIdx -= 1
+                while stackIdx >= 0:
+                    self.undo(records[stackIdx])
+                    stackIdx -= 1
+                self.simple_ko_point = saved_simple_ko_point
+                return False
+            #If we hit the stack limit, just consider it a failed ladder.
+            if stackIdx >= arrSize-1:
+                returnValue = False
+                returnedFromDeeper = True
+                stackIdx -= 1
+                continue
 
             isDefender = (defenderFirst and (stackIdx % 2) == 0) or (not defenderFirst and (stackIdx % 2) == 1)
 
@@ -994,7 +1041,30 @@ class Board:
                 if isDefender:
                     moveLists[stackIdx] = []
                     self.findLibertyGainingCaptures(loc,moveLists[stackIdx])
+                    numCaptureMoves = len(moveLists[stackIdx])
                     self.findLiberties(loc,moveLists[stackIdx])
+
+                    #The defender group has exactly one liberty. findLiberties skips points already in the list, so the
+                    #lone liberty is the last element unless it is also one of the capturing moves.
+                    if len(moveLists[stackIdx]) > numCaptureMoves:
+                        loneLiberty = moveLists[stackIdx][-1]
+                    else:
+                        libsBuf = []
+                        self.findLiberties(loc,libsBuf)
+                        loneLiberty = libsBuf[0]
+                    (lowerBoundLibs,upperBoundLibs) = self.get_bound_liberties_after_play(pla,loneLiberty)
+                    #Defender immediately wins if there are provably enough libs
+                    if lowerBoundLibs >= 3:
+                        returnValue = False
+                        returnedFromDeeper = True
+                        stackIdx -= 1
+                        continue
+                    #Attacker immediately wins if defender has not enough libs and there are no alternatives
+                    if len(moveLists[stackIdx]) == 1 and upperBoundLibs <= 1:
+                        returnValue = True
+                        returnedFromDeeper = True
+                        stackIdx -= 1
+                        continue
                 else:
                     moveLists[stackIdx] = []
                     self.findLiberties(loc,moveLists[stackIdx])
@@ -1016,7 +1086,7 @@ class Board:
                     #a large finite number of ko threats. But it's better than nothing.
                     if libs0 == 0 and libs1 == 0 and self.wouldBeKoCapture(move0,opp) and self.wouldBeKoCapture(move1,opp) :
                         if self.get_liberties_after_play(pla,move0,3) <= 2 and self.get_liberties_after_play(pla,move1,3) <= 2:
-                            if self.hasLibertyGainingCaptures(loc):
+                            if not self.hasLibertyGainingCaptures(loc):
                                 returnValue = True
                                 returnedFromDeeper = True
                                 stackIdx -= 1
@@ -1101,6 +1171,7 @@ class Board:
 
             #Play and record the move!
             records[stackIdx] = self.playRecordedUnsafe(p,move)
+            searchNodeCount += 1
 
             #And recurse to the next level
             stackIdx += 1
@@ -1376,14 +1447,24 @@ class Board:
         #Mark result with territory
         for i in range(numRegions):
             head = regionHeads[i]
+            #Pass-alive territory and safe big territories are marked unconditionally. They may overwrite points the
+            #opponent marked earlier as unsafe big territory surrounded by stones that are pass-dead here.
             shouldMark = numInternalSpacesMax2[i] <= 1 and atLeastOnePla and not bordersNonPassAlivePlaByHead[head]
             shouldMark = shouldMark or (safeBigTerritories and atLeastOnePla and not containsOpp[i] and not bordersNonPassAlivePlaByHead[head])
-            shouldMark = shouldMark or (unsafeBigTerritories and atLeastOnePla and not containsOpp[i])
 
             if shouldMark:
                 cur = head
                 while(True):
                     result[cur] = pla
+                    cur = nextEmptyOrOpp[cur]
+                    if cur == head:
+                        break
+            #Unsafe big territories are marked only where the opponent has not already claimed the points.
+            elif unsafeBigTerritories and atLeastOnePla and not containsOpp[i]:
+                cur = head
+                while(True):
+                    if result[cur] == Board.EMPTY:
+                        result[cur] = pla
                     cur = nextEmptyOrOpp[cur]
                     if cur == head:
                         break

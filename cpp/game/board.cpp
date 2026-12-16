@@ -1688,19 +1688,22 @@ bool Board::searchIsLadderCaptured(Loc loc, bool defenderFirst, vector<Loc>& buf
       return returnValue;
     }
 
-    //If we hit the stack limit, just consider it a failed ladder.
-    if(stackIdx >= stackSize-1) {
-      returnValue = true; if(stackIdx > deadDepth) deadDepth = stackIdx; returnedFromDeeper = true; stackIdx--; continue;
-    }
     //If we hit a total node count limit, then just assume it doesn't work.
+    //This must be checked before anything else that can return up a level, so that it triggers right after
+    //the move that used up the budget, when no move has been made yet at the current level.
     if(searchNodeCount >= MAX_LADDER_SEARCH_NODE_BUDGET) {
       stackIdx -= 1;
       while(stackIdx >= 0) {
         undo(records[stackIdx]);
         stackIdx -= 1;
       }
+      ko_loc = ko_loc_saved;
       if(outDepth != NULL) *outDepth = 0;
       return false;
+    }
+    //If we hit the stack limit, just consider it a failed ladder.
+    if(stackIdx >= stackSize-1) {
+      returnValue = false; if(stackIdx > aliveDepth) aliveDepth = stackIdx; returnedFromDeeper = true; stackIdx--; continue;
     }
 
     bool isDefender = (defenderFirst && (stackIdx % 2) == 0) || (!defenderFirst && (stackIdx % 2) == 1);
@@ -1729,12 +1732,23 @@ bool Board::searchIsLadderCaptured(Loc loc, bool defenderFirst, vector<Loc>& buf
       int moveListLen = 0;
       if(isDefender) {
         moveListLen = findLibertyGainingCaptures(loc,buf,start,start);
-        moveListLen += findLiberties(loc,buf,start,start+moveListLen);
+        int numLibsAdded = findLiberties(loc,buf,start,start+moveListLen);
+        moveListLen += numLibsAdded;
+
+        //The defender group has exactly one liberty. findLiberties skips points already in the list, so the lone
+        //liberty is the last element unless it is also one of the capturing moves. In that case, find it again
+        //in the scratch space past the end of the list.
+        Loc loneLiberty;
+        if(numLibsAdded > 0)
+          loneLiberty = buf[start+moveListLen-1];
+        else {
+          findLiberties(loc,buf,start+moveListLen,start+moveListLen);
+          loneLiberty = buf[start+moveListLen];
+        }
 
         int lowerBoundLibs;
         int upperBoundLibs;
-        //List is always nonempty, and the last element always is the lone liberty of the defender group
-        getBoundNumLibertiesAfterPlay(buf[start+moveListLen-1], pla, lowerBoundLibs, upperBoundLibs);
+        getBoundNumLibertiesAfterPlay(loneLiberty, pla, lowerBoundLibs, upperBoundLibs);
         //Defender immediately wins if there are provably enough libs
         if(lowerBoundLibs >= 3)
         { returnValue = false; if(stackIdx > aliveDepth) aliveDepth = stackIdx; returnedFromDeeper = true; stackIdx--; continue; }
@@ -2414,6 +2428,11 @@ void Board::checkConsistency() const {
       if(colors[loc] == C_BLACK || colors[loc] == C_WHITE) {
         if(!chainLocChecked[loc])
           checkChainConsistency(loc);
+        for(int i = 0; i<4; i++) {
+          Loc adj = loc + adj_offsets[i];
+          if(colors[adj] == colors[loc] && chain_head[adj] != chain_head[loc])
+            throw StringError(errLabel + "Adjacent stones of the same color are in different chains");
+        }
         // if(empty_list.contains(loc))
         //   throw StringError(errLabel + "Empty list contains filled location");
 
@@ -2450,6 +2469,8 @@ void Board::checkConsistency() const {
     int y = Location::getY(ko_loc,x_size);
     if(x < 0 || x >= x_size || y < 0 || y >= y_size)
       throw StringError(errLabel + "Invalid simple ko loc");
+    if(colors[ko_loc] != C_EMPTY)
+      throw StringError(errLabel + "Simple ko loc is not empty");
     if(getNumImmediateLiberties(ko_loc) != 0)
       throw StringError(errLabel + "Simple ko loc has immediate liberties");
   }
@@ -2615,6 +2636,8 @@ bool Location::tryOfString(const string& str, int x_size, int y_size, Loc& resul
     bool sucX = Global::tryStringToInt(pieces[0],x);
     bool sucY = Global::tryStringToInt(pieces[1],y);
     if(!sucX || !sucY)
+      return false;
+    if(x < 0 || y < 0 || x >= x_size || y >= y_size)
       return false;
     result = Location::getLoc(x,y,x_size);
     return true;
