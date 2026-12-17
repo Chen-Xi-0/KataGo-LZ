@@ -1207,11 +1207,12 @@ Result build(
   string initialConv = b.buildConv("InputSpatial", trunk.initialConv, false);
   string initialMatMul = b.buildMatMul("InputGlobal", trunk.initialMatMul);
   string cur = b.elementwise("Add", initialConv, initialMatMul, trunk.name + "/initbias");
+  string metaEncoded;
   if(hasMetaEncoder) {
     testAssert(trunk.metaEncoderVersion > 0);
     testAssert(trunk.sgfMetadataEncoder.mul3.outChannels == trunk.initialMatMul.outChannels);
-    string initialMeta = b.buildSGFMetadataEncoder("InputMeta", trunk.sgfMetadataEncoder);
-    cur = b.elementwise("Add", cur, initialMeta, trunk.name + "/initmetabias");
+    metaEncoded = b.buildSGFMetadataEncoder("InputMeta", trunk.sgfMetadataEncoder);
+    cur = b.elementwise("Add", cur, metaEncoded, trunk.name + "/initmetabias");
   }
 
   // When transformerNHWC, run the entire trunk block stack channel-last: one NCHW->NHWC conversion
@@ -1246,6 +1247,12 @@ Result build(
     // RMSNorm trunk tip; activation is folded into the RMSNorm (and masking applied inside).
     trunkTip = b.buildTrunkTipRMSNorm(cur, trunk.trunkTipRMSNorm, trunk.trunkTipActivation.activation, "InputMask");
   }
+
+  // metaEncoderVersion >= 2 (P2-B double injection): add the metadata encoding once more after the
+  // trunk tip, matching the OpenCL backend and the PyTorch model, so the rank has a direct path
+  // into the policy/value heads in addition to the stem's second-order interaction.
+  if(hasMetaEncoder && trunk.metaEncoderVersion >= 2)
+    trunkTip = b.elementwise("Add", trunkTip, metaEncoded, trunk.name + "/secondmetabias");
 
   // ================= Policy head =================
   {
