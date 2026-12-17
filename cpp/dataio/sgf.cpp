@@ -515,7 +515,11 @@ float SgfNode::getKomiOrDefault(float defaultKomi) const {
   if(hasProperty("AP")) {
     auto ap = getProperties("AP");
     if (contains(ap,"foxwq") || contains(ap, "SGFC:2.0")) {
-      if(komi == 550 || komi == 275)
+      if(komi == 175)
+        komi = 3.5f;
+      else if(komi == 450 || komi == 225)
+        komi = 4.5f;
+      else if(komi == 550 || komi == 275)
         komi = 5.5f;
       else if(komi == 325 || komi == 650)
         komi = 6.5f;
@@ -523,10 +527,9 @@ float SgfNode::getKomiOrDefault(float defaultKomi) const {
         komi = 7.5f;
       else if(komi == 350 || komi == 700)
         komi = 7.0f;
-      else if(komi == 0)
-        komi = 0.0f;
-      else if(komi == 6.5 || komi == 7.5 || komi == 7)
-      {}
+      else if(komi >= -20.0f && komi <= 20.0f) {
+        //Already an ordinary komi, use it as is
+      }
       else
         propertyFail("Currently no case implemented for foxwq or SGFC komi: " + Global::floatToString(komi));
     }

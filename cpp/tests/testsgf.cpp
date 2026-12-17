@@ -1959,6 +1959,9 @@ xo.o.
       std::unique_ptr<CompactSgf> sgf = CompactSgf::parse("(;FF[4]GM[1]SZ[9]AP[foxwq]KM[" + km + "])");
       return sgf->getRulesOrFailAllowUnspecified(Rules()).komi;
     };
+    testAssert(foxKomi("175") == 3.5f);
+    testAssert(foxKomi("225") == 4.5f);
+    testAssert(foxKomi("450") == 4.5f);
     testAssert(foxKomi("275") == 5.5f);
     testAssert(foxKomi("375") == 7.5f);
     testAssert(foxKomi("550") == 5.5f);
@@ -1966,6 +1969,12 @@ xo.o.
     testAssert(foxKomi("700") == 7.0f);
     testAssert(foxKomi("750") == 7.5f);
     testAssert(foxKomi("7.5") == 7.5f);
+    //They may also write an ordinary komi, which is used as is.
+    testAssert(foxKomi("5.5") == 5.5f);
+    testAssert(foxKomi("0.5") == 0.5f);
+    testAssert(foxKomi("6") == 6.0f);
+    testAssert(foxKomi("0") == 0.0f);
+    testAssert(foxKomi("-5.5") == -5.5f);
     cout << "Sgf komi range tests passed" << endl;
   }
 
