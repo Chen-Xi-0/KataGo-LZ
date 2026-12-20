@@ -1,5 +1,6 @@
 #include "../neuralnet/desc.h"
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <zlib.h>
@@ -2878,6 +2879,136 @@ int ModelDesc::maxConvChannels(int convXSize, int convYSize) const {
   iterConvLayers(f);
   return c;
 }
+
+static int maxChannelsInMatMul(const MatMulLayerDesc& m, int c) {
+  return std::max(c, std::max(m.inChannels, m.outChannels));
+}
+
+static int maxChannelsInBlocks(const vector<pair<int, unique_ptr_void>>& blocks, int c) {
+  for(size_t i = 0; i < blocks.size(); i++) {
+    int kind = blocks[i].first;
+    if(kind == ORDINARY_BLOCK_KIND || kind == POSTNORM_BLOCK_KIND) {
+      const ResidualBlockDesc* d = (const ResidualBlockDesc*)blocks[i].second.get();
+      c = std::max(c, d->preBN.numChannels);
+      c = std::max(c, d->regularConv.inChannels);
+      c = std::max(c, d->regularConv.outChannels);
+      c = std::max(c, d->midBN.numChannels);
+      c = std::max(c, d->finalConv.inChannels);
+      c = std::max(c, d->finalConv.outChannels);
+      if(d->hasPostNorm) {
+        c = std::max(c, d->postBN.numChannels);
+      }
+    }
+    else if(kind == GLOBAL_POOLING_BLOCK_KIND) {
+      const GlobalPoolingResidualBlockDesc* d = (const GlobalPoolingResidualBlockDesc*)blocks[i].second.get();
+      c = std::max(c, d->preBN.numChannels);
+      c = std::max(c, d->regularConv.inChannels);
+      c = std::max(c, d->regularConv.outChannels);
+      c = std::max(c, d->gpoolConv.inChannels);
+      c = std::max(c, d->gpoolConv.outChannels);
+      c = std::max(c, d->gpoolBN.numChannels);
+      c = maxChannelsInMatMul(d->gpoolToBiasMul, c);
+      c = std::max(c, d->midBN.numChannels);
+      c = std::max(c, d->finalConv.inChannels);
+      c = std::max(c, d->finalConv.outChannels);
+    }
+    else if(kind == NESTED_BOTTLENECK_BLOCK_KIND) {
+      const NestedBottleneckResidualBlockDesc* d = (const NestedBottleneckResidualBlockDesc*)blocks[i].second.get();
+      c = std::max(c, d->preBN.numChannels);
+      c = std::max(c, d->preConv.inChannels);
+      c = std::max(c, d->preConv.outChannels);
+      c = std::max(c, d->postBN.numChannels);
+      c = std::max(c, d->postConv.inChannels);
+      c = std::max(c, d->postConv.outChannels);
+      c = maxChannelsInBlocks(d->blocks, c);
+    }
+    else if(kind == TRANSFORMER_ATTENTION_BLOCK_KIND) {
+      const TransformerAttentionDesc* d = (const TransformerAttentionDesc*)blocks[i].second.get();
+      c = std::max(c, d->preLN.numChannels);
+      c = maxChannelsInMatMul(d->qProj, c);
+      c = maxChannelsInMatMul(d->kProj, c);
+      c = maxChannelsInMatMul(d->vProj, c);
+      c = maxChannelsInMatMul(d->outProj, c);
+      c = std::max(c, d->numHeads * d->qHeadDim);
+      c = std::max(c, d->numKVHeads * d->vHeadDim);
+    }
+    else if(kind == TRANSFORMER_FFN_BLOCK_KIND) {
+      const TransformerFFNDesc* d = (const TransformerFFNDesc*)blocks[i].second.get();
+      c = std::max(c, d->preLN.numChannels);
+      c = std::max(c, d->numChannels);
+      c = std::max(c, d->ffnChannels);
+      c = maxChannelsInMatMul(d->linear1, c);
+      c = maxChannelsInMatMul(d->linearGate, c);
+      c = maxChannelsInMatMul(d->linear2, c);
+    }
+  }
+  return c;
+}
+
+int ModelDesc::maxChannelsPerPosition() const {
+  int c = 1;
+  c = std::max(c, numInputChannels);
+  c = std::max(c, numInputGlobalChannels);
+  c = std::max(c, numInputMetaChannels);
+  c = std::max(c, numPolicyChannels);
+  c = std::max(c, numValueChannels);
+  c = std::max(c, numScoreValueChannels);
+  c = std::max(c, numOwnershipChannels);
+  auto countConv = [&c](const ConvLayerDesc& d) noexcept {
+    c = std::max(c, std::max(d.inChannels, d.outChannels));
+  };
+  iterConvLayers(countConv);
+  c = std::max(c, trunk.trunkNumChannels);
+  c = std::max(c, trunk.midNumChannels);
+  c = std::max(c, trunk.regularNumChannels);
+  c = std::max(c, trunk.gpoolNumChannels);
+  c = maxChannelsInBlocks(trunk.blocks, c);
+  if(trunk.metaEncoderVersion > 0) {
+    c = maxChannelsInMatMul(trunk.sgfMetadataEncoder.mul1, c);
+    c = maxChannelsInMatMul(trunk.sgfMetadataEncoder.mul2, c);
+    c = maxChannelsInMatMul(trunk.sgfMetadataEncoder.mul3, c);
+  }
+  c = std::max(c, policyHead.p1BN.numChannels);
+  c = std::max(c, policyHead.g1BN.numChannels);
+  c = maxChannelsInMatMul(policyHead.gpoolToBiasMul, c);
+  c = maxChannelsInMatMul(policyHead.gpoolToPassMul, c);
+  c = maxChannelsInMatMul(policyHead.gpoolToPassMul2, c);
+  c = std::max(c, policyHead.policyOutChannels);
+  if(policyHead.hasFullPolicyMul) {
+    c = maxChannelsInMatMul(policyHead.pFullMul, c);
+    c = std::max(c, policyHead.pFullMulBias.numChannels);
+  }
+  c = std::max(c, valueHead.v1BN.numChannels);
+  c = maxChannelsInMatMul(valueHead.v2Mul, c);
+  c = maxChannelsInMatMul(valueHead.v3Mul, c);
+  c = maxChannelsInMatMul(valueHead.sv3Mul, c);
+  c = std::max(c, valueHead.v2Bias.numChannels);
+  c = std::max(c, valueHead.v3Bias.numChannels);
+  c = std::max(c, valueHead.sv3Bias.numChannels);
+  return c;
+}
+
+void ModelDesc::checkMaxBatchSizeFits(
+  const string& backendName,
+  const string& tensorDescription,
+  int maxBatchSize,
+  int64_t elementsPerRow,
+  int64_t maxElements
+) {
+  if(maxBatchSize <= 0)
+    throw StringError(backendName + ": invalid nnMaxBatchSize " + Global::intToString(maxBatchSize));
+  if(elementsPerRow <= 0) return;
+  if(maxBatchSize > maxElements / elementsPerRow) {
+    throw StringError(
+      backendName + ": nnMaxBatchSize = " + Global::intToString(maxBatchSize) +
+      " is too large for this model: " + tensorDescription +
+      " requires at least " + Global::int64ToString(elementsPerRow * (int64_t)maxBatchSize) +
+      " elements for this batch size, exceeding the backend tensor limit of " +
+      Global::int64ToString(maxElements) + ". Reduce nnMaxBatchSize."
+    );
+  }
+}
+
 
 double ModelDesc::getTrunkSpatialConvDepth() const {
   if(archSummary.present)

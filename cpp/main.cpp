@@ -280,8 +280,6 @@ string Version::getKataGoVersionFullInfo() {
   out << "Using Eigen(CPU) backend" << endl;
 #elif defined(USE_ONNX_BACKEND)
   out << "Using ONNX Runtime backend" << endl;
-#elif defined(USE_PJRT_BACKEND)
-  out << "Using PJRT backend" << endl;
 #else
   out << "Using dummy backend" << endl;
 #endif
@@ -324,8 +322,6 @@ string Version::getGitRevisionWithBackend() {
   s += "-eigen";
 #elif defined(USE_ONNX_BACKEND)
   s += "-onnx";
-#elif defined(USE_PJRT_BACKEND)
-  s += "-pjrt";
 #else
   s += "-dummy";
 #endif

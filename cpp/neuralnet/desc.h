@@ -599,6 +599,21 @@ struct ModelDesc {
 
   void iterConvLayers(const std::function<void(const ConvLayerDesc& dest)>& f) const;
   int maxConvChannels(int convXSize, int convYSize) const;
+
+  //Conservative upper bound on the number of channels/values any single tensor at one board
+  //position can have, used to bound activation tensor sizes for a given nnMaxBatchSize.
+  int maxChannelsPerPosition() const;
+
+  //Throw StringError if maxBatchSize times the given per-row tensor element count would exceed
+  //maxElements, naming the backend and describing the tensor for the user.
+  static void checkMaxBatchSizeFits(
+    const std::string& backendName,
+    const std::string& tensorDescription,
+    int maxBatchSize,
+    int64_t elementsPerRow,
+    int64_t maxElements
+  );
+
   double getTrunkSpatialConvDepth() const;
   //Total count of learnable parameters across the whole model.
   int64_t getNumParameters() const;

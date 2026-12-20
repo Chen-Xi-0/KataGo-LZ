@@ -61,6 +61,7 @@
 #include "../neuralnet/onnx2stablehlo_text.h"
 #include "../neuralnet/onnxmodelbuilder.h"
 #include "../neuralnet/sgfmetadata.h"
+#include "../neuralnet/tensorlimits.h"
 
 using namespace std;
 
@@ -1229,11 +1230,6 @@ bool NeuralNet::setIsWarmup(const ComputeHandle* computeHandle, bool isWarmup) {
   bool prev = computeHandle->isWarmup;
   computeHandle->isWarmup = isWarmup;
   return prev;
-}
-
-NeuralNet::WarmupConfig NeuralNet::getWarmupConfig(const ComputeHandle* computeHandle) {
-  (void)computeHandle;
-  return NeuralNet::WarmupConfig();
 }
 
 InputBuffers* NeuralNet::createInputBuffers(
