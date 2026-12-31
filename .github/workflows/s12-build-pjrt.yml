@@ -1,0 +1,52 @@
+name: S12 PJRT prebuilt
+
+on:
+  push:
+    branches: [pjrt-fixedshape-fork]
+    paths:
+      - '.github/workflows/s12-build-pjrt.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libzip-dev zlib1g-dev libboost-dev \
+            libprotobuf-dev protobuf-compiler ninja-build cmake \
+            git curl ca-certificates
+      - name: Configure and build PJRT katago
+        run: |
+          cmake -G Ninja -S cpp -B build_pjrt \
+            -DUSE_BACKEND=PJRT -DCMAKE_BUILD_TYPE=Release -DNO_GIT_REVISION=1
+          cmake --build build_pjrt -j"$(nproc)"
+          file build_pjrt/katago
+          ldd build_pjrt/katago
+      - name: Stage outputs
+        run: |
+          mkdir -p out_bin
+          cp build_pjrt/katago out_bin/katago
+          cp cpp/configs/gtp_example.cfg out_bin/gtp_example.cfg
+          sha256sum out_bin/katago out_bin/gtp_example.cfg > out_bin/SHA256SUMS
+          cat out_bin/SHA256SUMS
+      - name: Publish binary branch
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd out_bin
+          git init -b s12-pjrt-bin
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add katago gtp_example.cfg SHA256SUMS
+          git commit -m "Prebuilt PJRT katago for ${GITHUB_SHA}"
+          git push --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" s12-pjrt-bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: s12-pjrt-bin
+          path: out_bin/
